@@ -4,6 +4,6 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/at1uri/gitops-otel-chaos-backend
-    newTag: v1.0.0
+    newTag: c866a555c40c93756691ae78b30e935e35041641
   - name: ghcr.io/at1uri/gitops-otel-chaos-frontend
-    newTag: v1.0.0
+    newTag: c866a555c40c93756691ae78b30e935e35041641
