@@ -1,0 +1,14 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: kill-mongo-verify-recovery
+  namespace: gitops-otel-chaos-platform
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - gitops-otel-chaos-platform
+    labelSelectors:
+      app: mongo
+  duration: "30s"

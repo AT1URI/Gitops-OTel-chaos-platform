@@ -1,0 +1,131 @@
+name: CI - Test, Scan, Sign & Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  security-events: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/backend/package-lock.json
+      - name: Install and run backend unit tests
+        working-directory: apps/backend
+        run: |
+          npm ci
+          npm test
+
+  frontend-build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/frontend/package-lock.json
+      - name: Install, test, and build frontend
+        working-directory: apps/frontend
+        run: |
+          npm ci
+          npm test -- --watchAll=false
+          npm run build
+
+  iac-security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy IaC scan (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "config"
+          scan-ref: "."
+          trivyignores: ".trivyignore"
+          exit-code: "0"
+          format: "sarif"
+          output: "trivy-iac.sarif"
+      - name: Enforce CRITICAL/HIGH IaC security gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "config"
+          scan-ref: "."
+          trivyignores: ".trivyignore"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          format: "table"
+      - name: Upload IaC SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: "trivy-iac.sarif"
+
+  build-scan-sign:
+    needs: [backend-tests, frontend-build-and-test, iac-security-scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: apps/backend
+            image: gitops-otel-chaos-backend
+          - name: frontend
+            context: apps/frontend
+            image: gitops-otel-chaos-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Normalize lowercase GHCR owner
+        id: meta
+        run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push immutable image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/${{ matrix.image }}:${{ github.sha }}
+
+      - name: Trivy container CVE gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          image: "${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+          format: spdx-json
+          output-file: "${{ matrix.image }}-sbom.spdx.json"
+
+      - name: Keyless Cosign sign digest
+        run: |
+          cosign sign --yes "${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"

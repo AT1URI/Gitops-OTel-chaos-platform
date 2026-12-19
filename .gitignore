@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+apps/frontend/dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+.env

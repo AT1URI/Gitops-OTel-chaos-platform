@@ -1,0 +1,4 @@
+aws_region          = "ap-south-1"
+project_name        = "gitops-otel-chaos-platform"
+environment         = "dev"
+eks_cluster_version = "1.32"

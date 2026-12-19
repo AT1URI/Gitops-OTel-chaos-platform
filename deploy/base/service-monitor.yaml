@@ -1,0 +1,46 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend-metrics
+  namespace: gitops-otel-chaos-platform
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: backend
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: backend-slo-and-cache-rules
+  namespace: gitops-otel-chaos-platform
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: gitops-otel-chaos.rules
+      rules:
+        - alert: BackendHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(http_requests_total[5m])), 1)
+            ) > 0.01
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Backend 5xx rate exceeded 1% SLO"
+        - alert: RedisFailOpenDegraded
+          expr: rate(redis_cache_events_total{outcome="error"}[5m]) > 0.1
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Redis cache failing open to MongoDB"
